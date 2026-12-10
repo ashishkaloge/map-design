@@ -10,7 +10,7 @@ import { writeFileSync, mkdirSync, statSync } from "node:fs";
 import { resolve, dirname, basename, extname, join } from "node:path";
 import { render } from "./lib/render.mjs";
 import { readSpec } from "./lib/spec.mjs";
-import { toHtml } from "./lib/html.mjs";
+import { toHtml, checkSvg } from "./lib/html.mjs";
 import { exportPng, findBrowser } from "./lib/export.mjs";
 import { SpecError } from "./lib/errors.mjs";
 import { EDITORIAL, POSTER } from "./lib/themes.mjs";
@@ -64,6 +64,9 @@ function kb(bytes) {
 
 async function doRender(spec, base, outBase, args) {
   const result = await render(spec, { base });
+  // Check the SVG before anything is written, so a refused one never reaches
+  // the disk or the PNG export, even with --no-html.
+  checkSvg(result.svg);
   mkdirSync(dirname(outBase), { recursive: true });
   const files = {};
   const svgFile = `${outBase}.svg`;

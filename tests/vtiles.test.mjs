@@ -10,7 +10,7 @@ import { decodeTiles, chooseVectorZoom, LIMITS } from "../skills/map-design/scri
 import { lonLatToTile, tileToLonLat } from "../skills/map-design/scripts/lib/tiles.mjs";
 import { resolveStreetBasemap, streetBasemap } from "../skills/map-design/scripts/lib/streets.mjs";
 import { render } from "../skills/map-design/scripts/lib/render.mjs";
-import { toHtml } from "../skills/map-design/scripts/lib/html.mjs";
+import { toHtml, checkSvg } from "../skills/map-design/scripts/lib/html.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const opts = { base: here, embedFonts: false, log: () => {} };
@@ -170,6 +170,7 @@ test("fractional vector properties decode correctly from a sliced Node Buffer", 
 
 test("a poster draws buildings, credits OpenMapTiles and indexes hover details", async () => {
   const r = await render({ kind: "poster", center, radiusKm: 0.35, title: "Testville", theme: "paper" }, opts);
+  checkSvg(r.svg); // the poster and its attribution link must pass the HTML page's check
   assert.match(r.svg, /class="buildings"/);
   assert.match(r.svg, /class="road primary"/);
   assert.match(r.svg, /© OpenMapTiles\.org © OpenStreetMap contributors/);
@@ -209,6 +210,7 @@ test("the streets basemap draws themed vector streets under data maps", async ()
   assert.equal(hits, before, "check downloads nothing");
   assert.ok(checked.report.notes.some((n) => /streets configuration validated/.test(n)));
   const r = await render(spec, opts);
+  checkSvg(r.svg); // the streets basemap must pass the HTML page's check
   assert.match(r.svg, /class="basemap-streets"/);
   assert.match(r.svg, /class="streets-road primary"/);
   assert.match(r.svg, /OpenMapTiles/);
