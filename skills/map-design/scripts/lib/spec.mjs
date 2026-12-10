@@ -27,6 +27,10 @@ function checkAttributes(value, path = "spec") {
   if (Array.isArray(value)) return value.forEach((v, i) => checkAttributes(v, `${path}[${i}]`));
   if (!value || typeof value !== "object") return;
   for (const [k, v] of Object.entries(value)) {
+    // A list would skip the colour check below and reach the SVG as raw text.
+    if (k === "color" && Array.isArray(v)) {
+      throw new SpecError(`${path}.color must be one color such as "#C2412D" or "teal", not a list; got ${JSON.stringify(v)}.`);
+    }
     if ((k === "color" || k === "colors") && typeof v === "string" && !SAFE_COLOR.test(v)) {
       throw new SpecError(`${path}.${k} must be a color such as "#C2412D" or "teal", got ${JSON.stringify(v)}.`);
     }
