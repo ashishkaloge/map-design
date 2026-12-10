@@ -9,11 +9,53 @@
 // downloaded SVG or PNG.
 import { esc } from "./svg.mjs";
 
+// width, height, bg and svg go into the page's CSS, script and markup as is, so
+// each is checked first. bg takes only a plain colour (a name, a hex code, or
+// rgb()/hsl() with plain numbers) and otherwise falls back to transparent.
+const CSS_COLOR = /^(?:[a-z]+|#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|(?:rgba?|hsla?)\([\d., %/]+\))$/i;
+
+function positive(value, name) {
+  const v = Number(value);
+  if (!Number.isFinite(v) || v <= 0) throw new TypeError(`${name} must be a finite number greater than 0.`);
+  return v;
+}
+
+// svg must be the renderer's own output, and every spec value written into it
+// must already be validated or escaped where it is written. This check is a
+// tripwire for mistakes, not a sanitizer. It refuses elements the renderer
+// never writes (so no script, foreignObject or HTML), event handlers,
+// character references other than &amp; &lt; &gt; &quot; (which could hide a
+// "javascript:"), and javascript: URLs, even when tabs or newlines split them.
+// Attributes are read name by name, skipping quoted values, so a title or data
+// value never counts as an attribute name, and aria-* and data-* values
+// (titles and data, never URLs) may say "javascript:".
+const SVG_ELEMENTS = new Set(["a", "circle", "clipPath", "defs", "desc", "ellipse", "g", "image", "line", "linearGradient", "path", "rect", "stop", "style", "svg", "text", "title"]);
+
+function checkSvg(svg) {
+  if (typeof svg !== "string" || !/^\s*<svg[\s/>]/.test(svg)) throw new TypeError('svg must be a string of SVG markup that starts with "<svg".');
+  if (/<(?:script|foreignobject)/i.test(svg)) throw new Error("svg must not contain <script> or <foreignObject>.");
+  if (/&(?!(?:amp|lt|gt|quot);)/.test(svg)) throw new Error("svg must not contain character references other than &amp;, &lt;, &gt; and &quot;.");
+  for (const tag of svg.matchAll(/<([a-z][^\s/>]*)/gi)) {
+    const attr = /[\s/]*([^\s/>][^\s/>=]*)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>]*))?/y;
+    attr.lastIndex = tag.index + tag[0].length;
+    for (let m; (m = attr.exec(svg)); ) {
+      const [, name, value = ""] = m;
+      if (/^on/i.test(name)) throw new Error(`svg must not contain event handler attributes, found ${name}.`);
+      if (!/^(?:aria|data)-/i.test(name) && /javascript:/i.test(value.replace(/[\t\n\r]/g, ""))) throw new Error(`svg must not contain javascript: URLs, found one in ${name}.`);
+    }
+    if (!SVG_ELEMENTS.has(tag[1])) throw new Error(`svg must contain only elements the renderer writes, found <${tag[1]}>.`);
+  }
+}
+
 export function toHtml({ svg, width, height, title, dark = false, bg, fileBase = "map", features = [], accent = "#E8590C" }) {
+  width = positive(width, "width");
+  height = positive(height, "height");
+  checkSvg(svg);
   fileBase = String(fileBase).replace(/[^\w.-]+/g, "-") || "map";
   const page = dark ? "#0B0C0E" : "#ECEAE5";
   const ink = dark ? "#E9E6E0" : "#2A2723";
   const hl = /^#[0-9a-f]{3,8}$/i.test(accent) ? accent : "#E8590C";
+  const back = typeof bg === "string" && CSS_COLOR.test(bg) ? bg : "transparent";
   // JSON inside <script> must not contain "</".
   const index = JSON.stringify(features).replace(/</g, "\\u003c");
   return `<!doctype html>
@@ -31,7 +73,7 @@ export function toHtml({ svg, width, height, title, dark = false, bg, fileBase =
   .bar span { margin-right: auto; opacity: .65; }
   button { font: inherit; color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 6px; padding: 5px 12px; cursor: pointer; opacity: .78; }
   button:hover { opacity: 1; }
-  .frame { position: relative; overflow: hidden; border-radius: 6px; background: ${bg ?? "transparent"}; box-shadow: 0 1px 2px rgba(0,0,0,.08), 0 12px 40px rgba(0,0,0,.10); touch-action: none; }
+  .frame { position: relative; overflow: hidden; border-radius: 6px; background: ${back}; box-shadow: 0 1px 2px rgba(0,0,0,.08), 0 12px 40px rgba(0,0,0,.10); touch-action: none; }
   .frame svg { display: block; width: 100%; height: auto; transform-origin: 0 0; }
   .tip { position: fixed; pointer-events: none; padding: 6px 10px; border-radius: 6px; background: rgba(20,20,22,.92); color: #fff; font-size: 13px; opacity: 0; transition: opacity .08s; max-width: 280px; z-index: 2; }
   .tip b { font-weight: 600; }
