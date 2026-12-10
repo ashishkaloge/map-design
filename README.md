@@ -152,7 +152,8 @@ Street posters use [© OpenStreetMap contributors](https://www.openstreetmap.org
 ## Install
 
 Works with any agent that reads [Agent Skills](https://agentskills.io): Claude
-Code, Codex, Cursor, Gemini CLI, GitHub Copilot, OpenCode and others.
+Code, Codex, Cursor (now Grok Build), Gemini CLI, GitHub Copilot, OpenCode and
+others.
 
 ```bash
 npx skills add ashishkaloge/map-design
