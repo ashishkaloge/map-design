@@ -99,6 +99,10 @@ export function exportPng(svg, width, height, out, { scale = 2 } = {}) {
     const args = [
       "--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run", "--no-default-browser-check",
       "--disable-extensions", "--mute-audio", `--user-data-dir=${join(dir, "profile")}`,
+      // The throwaway profile needs no real keychain. Without these flags, a Chromium
+      // that Playwright installed asks for the macOS login keychain password on every
+      // export, and a Linux desktop may ask to unlock its keyring.
+      "--use-mock-keychain", "--password-store=basic",
       // Chrome refuses to start as root (containers, CI) unless its sandbox is off.
       ...(process.getuid?.() === 0 ? ["--no-sandbox"] : []),
       `--force-device-scale-factor=${scale}`, `--window-size=${width},${height}`,
