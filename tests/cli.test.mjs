@@ -36,6 +36,17 @@ test("spec errors print one line, no stack", () => {
   assert.match(r.stderr, /^map-design: .*not valid JSON/);
 });
 
+test("a custom size without a positive width and height is a spec error", () => {
+  const dir = mkdtempSync(join(tmpdir(), "map-design-test-"));
+  writeFileSync(join(dir, "s.json"), JSON.stringify({ kind: "bubbles", value: "v", data: [{ place: "Cairo", v: 1 }], size: [1600, 1000] }));
+  for (const args of [["check"], ["render", "--no-png"]]) {
+    const r = run(args[0], join(dir, "s.json"), ...args.slice(1));
+    assert.equal(r.status, 1, args[0]);
+    assert.match(r.stderr, /^map-design: size needs a width and height in pixels greater than 0/);
+  }
+  assert.ok(!existsSync(join(dir, "s.svg")), "render writes nothing");
+});
+
 test("find and themes", () => {
   assert.match(run("find", "Lagos").stdout, /place\s+Lagos/);
   assert.match(run("find", "NRT").stdout, /airport\s+NRT/);

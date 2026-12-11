@@ -1,5 +1,6 @@
 // Page composition: title block, legend band, map area and footer.
 import { esc, n, wrap, textWidth, formatNumber } from "./svg.mjs";
+import { SpecError } from "./errors.mjs";
 
 export const SIZES = {
   landscape: [1600, 1000],
@@ -12,9 +13,15 @@ export const SIZES = {
 };
 
 export function resolveSize(size, fallback = "landscape") {
-  if (size && typeof size === "object") return [Number(size.width), Number(size.height)];
+  if (size && typeof size === "object") {
+    const [w, h] = [Number(size.width), Number(size.height)];
+    if (!(Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0)) {
+      throw new SpecError(`size needs a width and height in pixels greater than 0, such as { "width": 1600, "height": 1000 }; got ${JSON.stringify(size)}.`);
+    }
+    return [w, h];
+  }
   const s = SIZES[size ?? fallback];
-  if (!s) throw new Error(`Unknown size "${size}". Use ${Object.keys(SIZES).join(", ")} or { "width": W, "height": H }.`);
+  if (!s) throw new SpecError(`Unknown size "${size}". Use ${Object.keys(SIZES).join(", ")} or { "width": W, "height": H }.`);
   return s;
 }
 

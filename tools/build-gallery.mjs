@@ -6,7 +6,7 @@ import { readdirSync, readFileSync, mkdirSync, writeFileSync, statSync } from "n
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { render } from "../skills/map-design/scripts/lib/render.mjs";
-import { toHtml } from "../skills/map-design/scripts/lib/html.mjs";
+import { toHtml, checkSvg } from "../skills/map-design/scripts/lib/html.mjs";
 import { exportPng } from "../skills/map-design/scripts/lib/export.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
@@ -26,6 +26,7 @@ for (const name of readdirSync(join(root, "examples")).sort()) {
   const t0 = Date.now();
   const r = await render(spec, { base: dir });
   const ms = Date.now() - t0;
+  checkSvg(r.svg);
   writeFileSync(join(outDir, `${name}.svg`), r.svg);
   writeFileSync(join(outDir, `${name}.html`), toHtml({ svg: r.svg, width: r.width, height: r.height, title: spec.title ?? name, dark: r.theme?.dark, bg: r.theme?.bg, fileBase: name, features: r.interactive?.items, accent: r.interactive?.accent ?? r.theme?.accent }));
   const png = join(outDir, `${name}.png`);

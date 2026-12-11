@@ -36,7 +36,8 @@ writeFileSync(join(tmp, "hero.html"), html);
 const browser = findBrowser();
 if (!browser) throw new Error("No browser found for the screenshot");
 const png = join(tmp, "hero.png");
-const r = spawnSync(browser, ["--headless=new", "--disable-gpu", "--hide-scrollbars", `--user-data-dir=${join(tmp, "profile")}`, "--allow-file-access-from-files", `--window-size=${W},${H}`, "--force-device-scale-factor=1", "--virtual-time-budget=5000", `--screenshot=${png}`, pathToFileURL(join(tmp, "hero.html")).href], { encoding: "utf8" });
+// The mock keychain and basic password store stop macOS and Linux asking for a password.
+const r = spawnSync(browser, ["--headless=new", "--use-mock-keychain", "--password-store=basic", "--disable-gpu", "--hide-scrollbars", `--user-data-dir=${join(tmp, "profile")}`, "--allow-file-access-from-files", `--window-size=${W},${H}`, "--force-device-scale-factor=1", "--virtual-time-budget=5000", `--screenshot=${png}`, pathToFileURL(join(tmp, "hero.html")).href], { encoding: "utf8" });
 if (r.status !== 0) throw new Error(r.stderr);
 const out = join(root, "docs/assets/hero.webp");
 const cw = spawnSync("cwebp", ["-quiet", "-q", "84", png, "-o", out]);

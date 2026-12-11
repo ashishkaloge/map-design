@@ -2,13 +2,22 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { render } from "../skills/map-design/scripts/lib/render.mjs";
+import { render as renderMap } from "../skills/map-design/scripts/lib/render.mjs";
+import { checkSvg } from "../skills/map-design/scripts/lib/html.mjs";
 import { POSTER } from "../skills/map-design/scripts/lib/themes.mjs";
 import { luminance } from "../skills/map-design/scripts/lib/color.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const opts = { base: here, embedFonts: false };
 const count = (svg, re) => (svg.match(re) ?? []).length;
+// Every SVG rendered here must also pass the HTML page's check, so the check's
+// list of elements cannot fall behind the renderer. A poster check render
+// returns an empty SVG.
+const render = async (spec, o) => {
+  const r = await renderMap(spec, o);
+  if (r.svg) checkSvg(r.svg);
+  return r;
+};
 
 test("world choropleth from built-in data", async () => {
   const r = await render({ kind: "choropleth", data: "builtin:countries", value: "density", title: "Density" }, opts);
@@ -190,6 +199,11 @@ test("fonts are embedded only for faces in use", async () => {
 test("colors and dashes cannot inject markup", async () => {
   await assert.rejects(render({ kind: "points", color: '#fff" onload="alert(1)', data: [{ place: "Oslo" }] }, opts), /must be a color/);
   await assert.rejects(render({ kind: "choropleth", value: "v", scale: { type: "categorical", colors: { a: "url(javascript:x)" } }, data: [{ country: "Chile", v: "a" }] }, opts), /must be colors/);
+  for (const spec of [
+    { kind: "locator", highlight: "Bhutan", color: ['"/><p></p><iframe srcdoc="x"></iframe><svg><path d="'] },
+    { kind: "points", color: ["red"], data: [{ place: "Oslo" }] },
+    { kind: "route", routes: [{ name: "a", stops: ["Oslo", "Bergen"], color: ["red"] }] },
+  ]) await assert.rejects(render(spec, opts), /color must be one color/, JSON.stringify(spec.color ?? spec.routes));
   const r = await render({ kind: "points", data: [{ place: "Oslo", label: '<script>alert(1)</script>' }], label: "label" }, opts);
   assert.doesNotMatch(r.svg, /<script>/);
 });
@@ -233,4 +247,5 @@ test("posters take labeled pins, at the center or at a location", async () => {
   assert.doesNotMatch(far.svg, /class="pin"/);
   assert.ok(far.report.warnings.some((w) => /outside the poster frame/.test(w)));
   await assert.rejects(render({ ...base, markers: [{ label: "x", color: "red;}" }] }, opts), /must be a color/);
+  await assert.rejects(render({ ...base, markers: [{ label: "x", color: ["red"] }] }, opts), /markers\[0\]\.color must be one color/);
 });

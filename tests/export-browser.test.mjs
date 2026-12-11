@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, mkdirSync, chmodSync } from "node:fs";
+import { mkdtempSync, writeFileSync, mkdirSync, chmodSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { playwrightBrowser } from "../skills/map-design/scripts/lib/export.mjs";
+import { playwrightBrowser, exportPng } from "../skills/map-design/scripts/lib/export.mjs";
 
 const dir = () => mkdtempSync(join(tmpdir(), "map-design-browser-"));
 
@@ -33,4 +33,25 @@ test("PNG export finds a Chromium that Playwright installed, headless shell firs
     if (saved == null) delete process.env.PLAYWRIGHT_BROWSERS_PATH;
     else process.env.PLAYWRIGHT_BROWSERS_PATH = saved;
   }
+});
+
+test("PNG export never asks for a keychain or keyring password", { skip: process.platform === "win32" && "the stand-in browser is a shell script" }, () => {
+  const root = dir();
+  const log = join(root, "args.txt");
+  const fake = join(root, "browser.sh");
+  // A stand-in browser that records its arguments and writes the screenshot it was asked for.
+  writeFileSync(fake, `#!/bin/sh\nprintf '%s\\n' "$@" > '${log}'\nfor a in "$@"; do case "$a" in --screenshot=*) : > "\${a#--screenshot=}";; esac; done\n`);
+  chmodSync(fake, 0o755);
+  const saved = process.env.MAP_DESIGN_BROWSER;
+  process.env.MAP_DESIGN_BROWSER = fake;
+  try {
+    const r = exportPng('<svg viewBox="0 0 10 10"></svg>', 10, 10, join(root, "map.png"));
+    assert.equal(r.ok, true, r.reason);
+  } finally {
+    if (saved == null) delete process.env.MAP_DESIGN_BROWSER;
+    else process.env.MAP_DESIGN_BROWSER = saved;
+  }
+  const args = readFileSync(log, "utf8").split("\n");
+  assert.ok(args.includes("--use-mock-keychain"), "macOS would ask for the login keychain password");
+  assert.ok(args.includes("--password-store=basic"), "a Linux desktop could ask to unlock its keyring");
 });

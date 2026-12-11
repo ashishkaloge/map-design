@@ -9,11 +9,92 @@
 // downloaded SVG or PNG.
 import { esc } from "./svg.mjs";
 
+// width, height, bg and svg go into the page's CSS, script and markup as is, so
+// each is checked first. bg takes only a plain colour (a name, a hex code, or
+// rgb()/hsl() with plain numbers) and otherwise falls back to transparent.
+const CSS_COLOR = /^(?:[a-z]+|#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|(?:rgba?|hsla?)\([\d., %/]+\))$/i;
+
+function positive(value, name) {
+  const v = Number(value);
+  if (!Number.isFinite(v) || v <= 0) throw new TypeError(`${name} must be a finite number greater than 0.`);
+  return v;
+}
+
+// svg must be the renderer's own output, and every spec value written into it
+// must already be validated or escaped where it is written. This check is a
+// tripwire for mistakes, not a sanitizer. The page writes hover data, such as
+// street names, right after the svg, so the svg must leave nothing open that
+// would make the browser read that data as markup. The check refuses elements
+// the renderer never writes (so no script, foreignObject or HTML); tags inside
+// desc, title and style, which hold only text (inside desc and title the
+// browser parses HTML again, where a style or title tag would take the rest of
+// the page as its text); elements closed out of order or left open, and
+// anything after the root element closes; end tags with anything after the
+// name; comments, CDATA and processing instructions; quoted values left open;
+// event handlers; a raw "<" inside a tag; character references other than
+// &amp; &lt; &gt; &quot; (which could hide a "javascript:"); and javascript:
+// URLs, even when tabs or newlines split them. Tags are split only on HTML's
+// own whitespace (space, tab, line feed, form feed, carriage return), because
+// JavaScript's \s also matches a no-break space, which HTML keeps inside a
+// name or value. Attributes are read name by name, skipping quoted values, so
+// a title or data value never counts as an attribute name, and aria-* and
+// data-* values (titles and data, never URLs) may say "javascript:".
+const SVG_ELEMENTS = new Set(["a", "circle", "clipPath", "defs", "desc", "ellipse", "g", "image", "line", "linearGradient", "path", "rect", "stop", "style", "svg", "text", "title"]);
+const TEXT_ONLY = new Set(["desc", "style", "title"]);
+
+export function checkSvg(svg) {
+  if (typeof svg !== "string" || !/^\s*<svg[\t\n\f\r />]/.test(svg) || !/<\/svg>\s*$/.test(svg)) throw new TypeError('svg must be a string of SVG markup that starts with "<svg" and ends with "</svg>".');
+  if (/<(?:script|foreignobject)/i.test(svg)) throw new Error("svg must not contain <script> or <foreignObject>.");
+  if (/<[!?]/.test(svg)) throw new Error("svg must not contain comments, CDATA or processing instructions.");
+  if (/<\/(?![a-z][^\t\n\f\r />]*>)/i.test(svg)) throw new Error("svg must not contain an end tag with anything after its name.");
+  if (/&(?!(?:amp|lt|gt|quot);)/.test(svg)) throw new Error("svg must not contain character references other than &amp;, &lt;, &gt; and &quot;.");
+  const open = [];
+  let rootClosed = false;
+  for (const tag of svg.matchAll(/<(\/?)([a-z][^\t\n\f\r />]*)/gi)) {
+    const [, slash, element] = tag;
+    if (slash) {
+      if (!SVG_ELEMENTS.has(element)) throw new Error(`svg must contain only elements the renderer writes, found </${element}>.`);
+      if (rootClosed) throw new Error(`svg must end where its root element closes, found </${element}> after it.`);
+      const expected = open.pop();
+      if (element !== expected) throw new Error(`svg must close its elements in order, found </${element}> before </${expected}>.`);
+      rootClosed = !open.length;
+      continue;
+    }
+    let end = tag.index + tag[0].length;
+    const attr = /[\t\n\f\r /]*([^\t\n\f\r />][^\t\n\f\r />=]*)(?:[\t\n\f\r ]*=[\t\n\f\r ]*("[^"]*"?|'[^']*'?|[^\t\n\f\r >]*))?/y;
+    attr.lastIndex = end;
+    for (let m; (m = attr.exec(svg)); end = attr.lastIndex) {
+      const [, name, value = ""] = m;
+      // As in the browser, a quote with no closing quote runs to the end of the
+      // svg and on into the page, so it is refused.
+      if (/^["']/.test(value) && (value.length < 2 || !value.endsWith(value[0]))) throw new Error(`svg must not leave a quoted value open, found one in ${name}.`);
+      // esc() writes every "<" in a value as &lt;. Refusing a raw one also stops
+      // each tag's scan before the next tag, so the check stays linear.
+      if ((name + value).includes("<")) throw new Error(`svg must not contain "<" inside a tag, found one in ${name}.`);
+      if (/^on/i.test(name)) throw new Error(`svg must not contain event handler attributes, found ${name}.`);
+      if (!/^(?:aria|data)-/i.test(name) && /javascript:/i.test(value.replace(/[\t\n\r]/g, ""))) throw new Error(`svg must not contain javascript: URLs, found one in ${name}.`);
+    }
+    if (!SVG_ELEMENTS.has(element)) throw new Error(`svg must contain only elements the renderer writes, found <${element}>.`);
+    if (rootClosed) throw new Error(`svg must end where its root element closes, found <${element}> after it.`);
+    if (TEXT_ONLY.has(open.at(-1))) throw new Error(`svg must contain only text inside <${open.at(-1)}>, found <${element}>.`);
+    // Only "/" right before ">" closes a tag on the spot, as in the browser. A
+    // "/" that ends an unquoted value belongs to the value, so the tag stays open.
+    const gt = svg.indexOf(">", end);
+    if (!(gt > end && svg[gt - 1] === "/")) open.push(element);
+    rootClosed = !open.length;
+  }
+  if (open.length) throw new Error(`svg must close every element it opens, found <${open.at(-1)}> left open.`);
+}
+
 export function toHtml({ svg, width, height, title, dark = false, bg, fileBase = "map", features = [], accent = "#E8590C" }) {
+  width = positive(width, "width");
+  height = positive(height, "height");
+  checkSvg(svg);
   fileBase = String(fileBase).replace(/[^\w.-]+/g, "-") || "map";
   const page = dark ? "#0B0C0E" : "#ECEAE5";
   const ink = dark ? "#E9E6E0" : "#2A2723";
   const hl = /^#[0-9a-f]{3,8}$/i.test(accent) ? accent : "#E8590C";
+  const back = typeof bg === "string" && CSS_COLOR.test(bg) ? bg : "transparent";
   // JSON inside <script> must not contain "</".
   const index = JSON.stringify(features).replace(/</g, "\\u003c");
   return `<!doctype html>
@@ -31,7 +112,7 @@ export function toHtml({ svg, width, height, title, dark = false, bg, fileBase =
   .bar span { margin-right: auto; opacity: .65; }
   button { font: inherit; color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 6px; padding: 5px 12px; cursor: pointer; opacity: .78; }
   button:hover { opacity: 1; }
-  .frame { position: relative; overflow: hidden; border-radius: 6px; background: ${bg ?? "transparent"}; box-shadow: 0 1px 2px rgba(0,0,0,.08), 0 12px 40px rgba(0,0,0,.10); touch-action: none; }
+  .frame { position: relative; overflow: hidden; border-radius: 6px; background: ${back}; box-shadow: 0 1px 2px rgba(0,0,0,.08), 0 12px 40px rgba(0,0,0,.10); touch-action: none; }
   .frame svg { display: block; width: 100%; height: auto; transform-origin: 0 0; }
   .tip { position: fixed; pointer-events: none; padding: 6px 10px; border-radius: 6px; background: rgba(20,20,22,.92); color: #fff; font-size: 13px; opacity: 0; transition: opacity .08s; max-width: 280px; z-index: 2; }
   .tip b { font-weight: 600; }

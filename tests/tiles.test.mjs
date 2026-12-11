@@ -9,6 +9,7 @@ import os from "node:os";
 import { createHash } from "node:crypto";
 
 import { render } from "../skills/map-design/scripts/lib/render.mjs";
+import { checkSvg } from "../skills/map-design/scripts/lib/html.mjs";
 import http from "node:http";
 import {
   resolveBasemap,
@@ -102,6 +103,7 @@ test("render embeds tiles under the data and forces mercator", async () => {
     basemap: "light",
   };
   const r = await render(spec, { ...opts, fetchTile: stubFetch });
+  checkSvg(r.svg); // tile images and the attribution link must pass the HTML page's check
   assert.ok(r.svg.includes('class="basemap-raster"'), "raster group missing");
   assert.ok((r.svg.match(/<image /g) ?? []).length > 0, "no tile images");
   assert.ok(r.svg.includes("data:image/png;base64,"), "tiles must be self-contained");
