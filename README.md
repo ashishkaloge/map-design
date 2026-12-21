@@ -49,11 +49,11 @@ download and sends the requested area to a tile provider.
 
 ### How do I turn a CSV into a map?
 
-For a map where each state is shaded by a value, ask for a **choropleth**.
-The [US Census example](examples/us-population-change/spec.json) joins
-[the CSV](examples/us-population-change/states.csv) to bundled state
-boundaries by `fips` and colours each state by `change`. Keep the leading
-zero in codes like `01`. This example renders offline.
+A **choropleth** shades each area by a value. The [US Census example](examples/us-population-change/spec.json)
+joins [the CSV](examples/us-population-change/states.csv) to bundled state
+boundaries by `fips` and colours each state by percentage change in population.
+[Make the map offline without a map API key](examples/us-population-change/README.md)
+and see how to check the results with your own CSV.
 
 ### Other requests
 
