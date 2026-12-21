@@ -75,13 +75,22 @@ export function playwrightBrowser() {
   return null;
 }
 
+// Neither browser discovery nor rasterisation needs the tile credentials.
+function browserEnv() {
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (["MAP_DESIGN_CARTO_KEY", "MAP_DESIGN_TILEJSON"].includes(key.toUpperCase())) delete env[key];
+  }
+  return env;
+}
+
 export function findBrowser() {
   if (process.env.MAP_DESIGN_BROWSER && existsSync(process.env.MAP_DESIGN_BROWSER)) return process.env.MAP_DESIGN_BROWSER;
   for (const c of CANDIDATES[process.platform] ?? []) {
     if (c.includes("/") || c.includes("\\")) {
       if (existsSync(c)) return c;
     } else {
-      const r = spawnSync("which", [c], { encoding: "utf8" });
+      const r = spawnSync("which", [c], { encoding: "utf8", env: browserEnv() });
       if (r.status === 0 && r.stdout.trim()) return r.stdout.trim();
     }
   }
@@ -108,7 +117,7 @@ export function exportPng(svg, width, height, out, { scale = 2 } = {}) {
       `--force-device-scale-factor=${scale}`, `--window-size=${width},${height}`,
       "--virtual-time-budget=4000", `--screenshot=${out}`, pathToFileURL(page).href,
     ];
-    const r = spawnSync(browser, args, { encoding: "utf8", timeout: 120000 });
+    const r = spawnSync(browser, args, { encoding: "utf8", timeout: 120000, env: browserEnv() });
     if (r.status !== 0 || !existsSync(out)) return { ok: false, reason: `Browser export failed: ${(r.stderr || r.error?.message || "").trim().split("\n").slice(-2).join(" ")}` };
     return { ok: true };
   } finally {

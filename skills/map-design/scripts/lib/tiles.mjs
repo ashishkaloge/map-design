@@ -18,13 +18,13 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { SpecError } from "./errors.mjs";
+import { parseEndpoint } from "./endpoints.mjs";
 
 /** A dark basemap from the keyless OSM tiles, for dark themes. */
 export const DARK_FILTER = "invert(1) hue-rotate(180deg) brightness(0.9) saturate(0.55)";
 
 /** Tile sources. `url` takes {z}/{x}/{y}; attribution is printed in the footer.
- *  Keyless sources are listed first. CARTO requests require a keyed URL and
- *  are rejected before fetching when that key is missing.
+ *  Only built-in CARTO presets can use the renderer's environment key.
  *  `osm-dark` is internal: the standard OSM tiles recoloured with DARK_FILTER,
  *  which is what the documented `dark` alias resolves to. */
 export const PRESETS = {
@@ -112,21 +112,16 @@ function safeFilter(value) {
 }
 
 function providerFor(url) {
-  let host;
-  try { host = new URL(url).hostname.toLowerCase().replace(/\.$/, ""); } catch { return "custom"; }
+  const host = url.hostname.toLowerCase().replace(/\.$/, "");
   if (host === "tile.openstreetmap.org") return "osm";
   if (host === "basemaps.cartocdn.com" || /^[abcd]\.basemaps\.cartocdn\.com$/.test(host)) return "carto";
   if (host === "tile.openstreetmap.fr" || host.endsWith(".tile.openstreetmap.fr")) return "osm-fr";
   return "custom";
 }
 
-function cartoKeyError(url) {
-  if (providerFor(url) !== "carto") return null;
-  const keys = new URL(url).searchParams.getAll("key");
-  return keys.length === 1 && keys[0].trim()
-    ? null
-    : "CARTO basemaps require your own API key: provide basemap.url with one nonempty key query parameter, or choose osm.";
-}
+const URL_ERROR = "Use an HTTP(S) tile URL without credentials, a query string or a fragment.";
+const CARTO_PRESET_ERROR = "Use a built-in CARTO preset without a custom URL.";
+const CARTO_KEY_ERROR = "CARTO basemaps require MAP_DESIGN_CARTO_KEY in the renderer's environment. For a keyless map, choose osm.";
 
 /** Check the PNG signature and header before treating downloaded/cache bytes as
  *  an image. This is format detection, not a replacement for a PNG decoder. */
@@ -166,6 +161,11 @@ export function resolveBasemap(basemap) {
   }
   const cfg = typeof basemap === "string" ? { preset: basemap } : { ...basemap };
   const warnings = [];
+  for (const option of Object.keys(cfg)) {
+    if (!["preset", "url", "attribution", "maxTiles", "maxZoom", "zoom", "opacity", "filter", "cache"].includes(option)) {
+      throw new SpecError("Unknown raster basemap option. Keep credentials out of the spec.");
+    }
+  }
 
   if (cfg.preset != null && typeof cfg.preset !== "string") {
     throw new SpecError(`basemap.preset must be a string, got ${JSON.stringify(cfg.preset)}.`);
@@ -175,22 +175,18 @@ export function resolveBasemap(basemap) {
   const preset = Object.hasOwn(PRESETS, presetName) ? PRESETS[presetName] : null;
   if (!preset) {
     throw new SpecError(
-      `unknown basemap preset ${JSON.stringify(askedName)}. Use one of: ${PUBLIC_PRESETS.join(", ")} — or pass { url, attribution } for your own server.`
+      `unknown basemap preset. Use one of: ${PUBLIC_PRESETS.join(", ")} — or pass { url, attribution } for your own server.`
     );
   }
 
+  const url = cfg.url ?? preset.url;
+  const endpoint = parseEndpoint(url);
+  if (!endpoint) throw new SpecError("Invalid basemap.url. " + URL_ERROR);
+  const provider = providerFor(endpoint);
   if (cfg.url != null) {
-    if (typeof cfg.url !== "string" || !/^https?:\/\//i.test(cfg.url)) {
-      throw new SpecError("basemap.url must be an http(s) URL with {z}/{x}/{y} placeholders.");
-    }
+    if (preset.requiresKey || provider === "carto") throw new SpecError(CARTO_PRESET_ERROR);
     for (const p of ["{z}", "{x}", "{y}"]) {
-      if (!cfg.url.includes(p)) throw new SpecError(`basemap.url must contain the ${p} placeholder.`);
-    }
-    try {
-      const url = new URL(cfg.url);
-      if (url.username || url.password) throw new Error("credentials");
-    } catch {
-      throw new SpecError("basemap.url must be a valid http(s) URL without embedded login credentials.");
+      if (!cfg.url.includes(p) || endpoint.host.includes(p)) throw new SpecError(`basemap.url must contain the ${p} placeholder in its path.`);
     }
   }
   if (cfg.attribution != null && typeof cfg.attribution !== "string") {
@@ -219,14 +215,11 @@ export function resolveBasemap(basemap) {
   if (cfg.cache != null && typeof cfg.cache !== "boolean") {
     throw new SpecError(`basemap.cache must be true or false, got ${JSON.stringify(cfg.cache)}.`);
   }
-  const url = cfg.url ?? preset.url;
-  const provider = providerFor(url);
-  const keyError = cartoKeyError(url);
-  if (keyError) throw new SpecError(keyError);
   if (provider === "osm" && cfg.cache === false) {
     throw new SpecError("OpenStreetMap's standard tile service requires caching; keep basemap.cache enabled or use another provider.");
   }
   if (provider === "carto") {
+    if (!process.env.MAP_DESIGN_CARTO_KEY?.trim()) throw new SpecError(CARTO_KEY_ERROR);
     warnings.push("CARTO tiles are not cached on disk; its terms prohibit server-side caching and limit end-user retention");
   }
   const knownPreset = !cfg.url || cfg.preset != null;
@@ -239,7 +232,6 @@ export function resolveBasemap(basemap) {
       : [],
     maxZoom,
     maxTiles,
-    // CARTO's key requirement has already been checked against the actual host.
     requiresKey: provider === "carto",
     presetName: askedName,
     zoom,
@@ -337,11 +329,18 @@ async function readCapped(res, maxBytes) {
  *  `maxBytes` is rejected. Public tile servers answer 429/5xx under load; a
  *  missing tile leaves a hole in the map, so retry a few times with backoff
  *  before giving up. */
-export async function defaultFetchTile(url, { cache = true, timeoutMs = FETCH_TIMEOUT_MS, maxBytes = MAX_TILE_BYTES } = {}) {
-  const keyError = cartoKeyError(url);
-  if (keyError) return { error: keyError };
-  // Match by actual destination, including a custom keyed CARTO URL.
-  if (providerFor(url) === "carto") cache = false;
+export async function defaultFetchTile(url, { cache = true, requiresKey = false, timeoutMs = FETCH_TIMEOUT_MS, maxBytes = MAX_TILE_BYTES } = {}) {
+  const endpoint = parseEndpoint(url);
+  if (!endpoint) return { error: URL_ERROR };
+  // Keep the URL in the spec, renderer, cache and injected fetchers keyless.
+  // Only the final HTTPS request to the built-in origin gets the credential.
+  if (requiresKey || providerFor(endpoint) === "carto") {
+    if (!requiresKey || endpoint.origin !== "https://basemaps.cartocdn.com") return { error: CARTO_PRESET_ERROR };
+    const key = process.env.MAP_DESIGN_CARTO_KEY?.trim();
+    if (!key) return { error: CARTO_KEY_ERROR };
+    endpoint.searchParams.set("key", key);
+    cache = false;
+  }
   const key = createHash("sha1").update(url).digest("hex");
   const file = path.join(cacheDir(), `${key}.png`);
   if (cache) {
@@ -359,7 +358,7 @@ export async function defaultFetchTile(url, { cache = true, timeoutMs = FETCH_TI
   for (const wait of [0, 500, 1500]) {
     if (wait) await new Promise((r) => setTimeout(r, wait));
     try {
-      const res = await fetch(url, {
+      const res = await fetch(endpoint.href, {
         headers: { "user-agent": UA, accept: "image/png" },
         signal: AbortSignal.timeout(timeoutMs),
         redirect: "error",
@@ -497,7 +496,7 @@ export async function rasterBasemap({ spec, projection, rect, fetchTile = defaul
       const i = cursor++;
       const { x, y, placements } = jobs[i];
       const url = cfg.url.replace("{z}", zoom).replace("{x}", x).replace("{y}", y);
-      results[i] = { ...(await fetchTile(url, { cache: cfg.cache })), x, y, placements };
+      results[i] = { ...(await fetchTile(url, { cache: cfg.cache, requiresKey: cfg.requiresKey })), x, y, placements };
     }
   }
   await Promise.all(Array.from({ length: Math.min(LIMIT, jobs.length) }, worker));

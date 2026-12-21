@@ -4,13 +4,13 @@
     "name": "Ashish Kaloge"
   },
   "metadata": {
-    "description": "Real, accurate maps from a prompt: choropleths, bubble and spike maps, routes, flows, locators and OpenStreetMap city posters."
+    "description": "Make OpenStreetMap city posters, turn CSV or GeoJSON into choropleth maps and plot routes from GPX. Export HTML, SVG and PNG with a local Node.js renderer."
   },
   "plugins": [
     {
       "name": "map-design",
       "source": "./",
-      "description": "Real, accurate maps from a prompt: choropleths, bubble and spike maps, routes, flows, locators and OpenStreetMap city posters.",
+      "description": "Make OpenStreetMap city posters, turn CSV or GeoJSON into choropleth maps and plot routes from GPX. Export HTML, SVG and PNG with a local Node.js renderer.",
       "category": "productivity"
     }
   ]

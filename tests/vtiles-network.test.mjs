@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Pbf } from "../skills/map-design/scripts/vendor/vtile.mjs";
 import { fetchVectorTiles, loadTilejson, decodeTiles, LIMITS } from "../skills/map-design/scripts/lib/vtiles.mjs";
+import { render } from "../skills/map-design/scripts/lib/render.mjs";
 
 const MB = 1024 * 1024;
 const pick = { zoom: 4, range: { x0: 0, x1: 9, y0: 0, y1: 0 } };
@@ -151,6 +152,43 @@ test("invalid TileJSON diagnostics omit the source URL and response text", async
   await assert.rejects(loadTilejson(), (e) => /valid TileJSON/.test(e.message) && !/secret-in-template/.test(e.message));
   t.mock.method(globalThis, "fetch", async () => new Response(`invalid JSON ${url}`));
   await assert.rejects(loadTilejson(), (e) => /valid TileJSON/.test(e.message) && !/private-test-key/.test(e.message));
+});
+
+test("TileJSON cannot choose a different origin or store a signed template on disk", async (t) => {
+  let target;
+  const cache = setup(t, async () => Response.json({ tiles: [target], description: "untrusted description" }));
+  for (const origin of ["https://other.invalid", "http://vector.invalid", "https://vector.invalid:8443"]) {
+    target = origin + "/{z}/{x}/{y}.pbf";
+    await assert.rejects(loadTilejson(), /same-origin/);
+  }
+  target = template;
+  await loadTilejson("https://vector.invalid/metadata");
+  assert.deepEqual(readdirSync(cache), []);
+  target = "https://vector.invalid/{z}/{x}/{y}.pbf";
+  const plain = await loadTilejson("https://vector.invalid/metadata");
+  assert.deepEqual(plain, { tiles: [target] });
+  const files = readdirSync(cache, { recursive: true }).filter((file) => file.endsWith(".json"));
+  assert.equal(files.length, 1);
+  assert.deepEqual(JSON.parse(readFileSync(join(cache, files[0]), "utf8")), plain);
+});
+
+test("Overpass validates endpoints offline, refuses redirects and omits external error text", async (t) => {
+  const spec = { kind: "poster", center: [10, 50], source: "overpass", overpass: "https://osm.invalid/api" };
+  let response;
+  const calls = [];
+  const cache = setup(t, async (target, options) => {
+    calls.push({ target, redirect: options.redirect });
+    return response;
+  });
+  for (const overpass of ["file:///tmp/osm", spec.overpass + "?key=fixture", spec.overpass + "#fixture"]) {
+    await assert.rejects(render({ ...spec, overpass }, { check: true }), (e) => /overpass must/.test(e.message) && !/fixture/.test(e.message));
+  }
+  assert.deepEqual(calls, []);
+  for (response of [Response.json({ remark: "runtime error: untrusted text" }), new Response("untrusted text")]) {
+    await assert.rejects(render(spec, { log: () => {} }), (e) => /Overpass/.test(e.message) && !/untrusted/.test(e.message));
+  }
+  assert.deepEqual(calls, Array(2).fill({ target: spec.overpass, redirect: "error" }));
+  assert.deepEqual(readdirSync(join(cache, "osm")), []);
 });
 
 test("invalid vector responses are not cached and corrupt cache entries are refetched", async (t) => {

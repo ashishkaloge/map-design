@@ -18,6 +18,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { gunzipSync } from "node:zlib";
 import { Pbf, VectorTile, classifyRings } from "../vendor/vtile.mjs";
 import { SpecError } from "./errors.mjs";
+import { parseEndpoint } from "./endpoints.mjs";
 import { tileRange } from "./tiles.mjs";
 
 export const OPENFREEMAP = "https://tiles.openfreemap.org/planet";
@@ -116,13 +117,15 @@ async function getWithRetry(url, opts) {
 
 /** Load the source's TileJSON, cached for 12 hours; a stale copy is used offline. */
 export async function loadTilejson(url = tilejsonUrl()) {
+  const source = parseEndpoint(url, { allowQuery: true });
+  if (!source) throw new SpecError("MAP_DESIGN_TILEJSON must be an HTTP(S) URL without a login or fragment.");
   const file = join(cacheRoot(), `tilejson-${hash(url)}.json`);
   let cached = null;
   if (existsSync(file)) {
     try {
       const stat = statSync(file);
       if (stat.size > MAX_TILEJSON_BYTES) throw new Error("cached TileJSON is too large");
-      cached = checkTilejson(JSON.parse(readFileSync(file, "utf8")));
+      cached = checkTilejson(JSON.parse(readFileSync(file, "utf8")), source);
       if (Date.now() - stat.mtimeMs < TILEJSON_MAX_AGE_MS) return cached;
     } catch {
       cached = null;
@@ -132,12 +135,15 @@ export async function loadTilejson(url = tilejsonUrl()) {
     const buf = await getWithRetry(url, { accept: "application/json", maxBytes: MAX_TILEJSON_BYTES });
     let tj;
     try {
-      tj = checkTilejson(JSON.parse(buf.toString("utf8")));
+      tj = checkTilejson(JSON.parse(buf.toString("utf8")), source);
     } catch {
-      throw new Error("The vector source did not return a valid TileJSON with a {z}/{x}/{y} tile URL.");
+      throw new Error("The vector source did not return a valid TileJSON with a same-origin {z}/{x}/{y} tile URL.");
     }
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, JSON.stringify(tj));
+    // A signed template can contain a credential. Keep it in memory only.
+    if (!source.search && !tj.tiles[0].includes("?")) {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, JSON.stringify(tj));
+    }
     return tj;
   } catch (e) {
     if (cached) return cached;
@@ -145,12 +151,14 @@ export async function loadTilejson(url = tilejsonUrl()) {
   }
 }
 
-function checkTilejson(tj) {
+function checkTilejson(tj, source) {
   const t = tj?.tiles?.[0];
-  if (typeof t !== "string" || !["{z}", "{x}", "{y}"].every((p) => t.includes(p)) || !["http:", "https:"].includes(new URL(t).protocol)) {
-    throw new Error("The vector source did not return a valid TileJSON with a {z}/{x}/{y} tile URL.");
+  const endpoint = parseEndpoint(t, { allowQuery: true });
+  if (endpoint?.origin !== source.origin || !["{z}", "{x}", "{y}"].every((p) => t.includes(p))) {
+    throw new Error("Invalid tile template");
   }
-  return tj;
+  // Discard provider-supplied descriptions, links and unused endpoints.
+  return { tiles: [t] };
 }
 
 // Reserve each request's maximum body size before it starts. Release unused

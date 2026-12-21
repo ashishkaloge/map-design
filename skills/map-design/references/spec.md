@@ -19,7 +19,7 @@ relative to the spec file.
 | `size` | string or object | by region shape | `landscape` 1600×1000, `wide` 1600×900, `square` 1200×1200, `portrait` 1200×1500, `story` 1080×1920, `poster` 1200×1600, `a4`, or `{ "width", "height" }` |
 | `region` | see below | by kind | What the map frames. |
 | `projection` | string or object | automatic | `equal-earth`, `natural-earth`, `globe`, `orthographic`, `albers-usa`, `albers`, `conic-equal-area`, `conic-conformal`, `azimuthal-equal-area`, `mercator`, `transverse-mercator`, `equirectangular`, `stereographic`. Object form: `{ "name", "rotate": [λ, φ], "parallels": [a, b] }`. |
-| `basemap` | string or object | none | `"streets"`: vector streets, water, parks and buildings in the theme's colours, any projection, with hover names (`{ preset: "streets", maxTiles, zoom, opacity }`). Or raster tiles drawn under the data: `"osm"`, `"osm-hot"` (keyless), the aliases `"light"`, `"dark"`, `"voyager"`, the CARTO presets `"carto-light"`/`"carto-dark"`/`"carto-voyager"` (need an API key), or `{ preset, url, attribution, zoom, maxTiles, maxZoom, opacity, filter, cache }`. Raster tiles force `mercator` (tiles are Web Mercator) and credits the source in the footer. A custom `url` is http(s) with `{z}/{x}/{y}`. `zoom`, `maxZoom` and `maxTiles` are bounded integers (`maxTiles` ≤ 4096); the tile budget is enforced even with an explicit `zoom`. `opacity` is 0-1; `filter` accepts plain CSS filter functions only. Invalid values are spec errors. See [provider and cache requirements](basemaps.md). |
+| `basemap` | string or object | none | `"streets"` draws themed vector streets in any projection with hover names. Keyless raster presets include `"osm"`, `"osm-hot"`, `"light"` and `"dark"`. The `"carto-light"`, `"carto-dark"`, `"carto-voyager"` and `"voyager"` presets use the renderer's private `MAP_DESIGN_CARTO_KEY` and reject URL overrides. Raster tiles use Mercator. For custom tiles, use a keyless HTTP(S) `url` with `{z}/{x}/{y}` in its path and supply `attribution`. Omit query strings, fragments and credentials. See [basemap options and limits](basemaps.md) for `zoom`, `maxZoom`, `maxTiles`, `opacity`, `filter` and `cache`. |
 | `antarctica` | boolean | `false` | World maps crop Antarctica unless true. |
 | `graticule` | boolean | by theme | Latitude and longitude lines. |
 | `rivers` | boolean | by theme | Major rivers. |
@@ -234,7 +234,7 @@ outlines; add `"basemap": "streets"` for the streets under it.
 | `layers` | `{ "water": false, "parks": false, "rail": false, "buildings": false }` to hide layers; buildings are drawn up to `radiusKm` 3 by default, and `"buildings": true` draws them at any size. |
 | `markers` | Labeled pins: `[{ "label": "Juhu Beach" }]` marks the center; add `lon`/`lat` (or `place`) to put a pin elsewhere. Optional `color` and `size`. |
 | `size` | Default `poster` (1200×1600, exported at 3× = 3600×4800). |
-| `overpass` | Another Overpass API endpoint URL. |
+| `overpass` | A trusted, keyless HTTP(S) endpoint with no query string or fragment. It receives the map bounds. Redirects are rejected. |
 
 ## Your own geometry
 

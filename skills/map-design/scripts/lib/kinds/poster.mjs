@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
 import { posterTheme } from "../themes.mjs";
 import { resolveSize } from "../layout.mjs";
-import { fetchOsm, classify, coastToLand, clipPolyline } from "../osm.mjs";
+import { fetchOsm, validateOverpass, classify, coastToLand, clipPolyline } from "../osm.mjs";
 import { chooseVectorZoom, fetchVectorTiles, decodeTiles } from "../vtiles.mjs";
 import { resolveLocation, countryAt } from "../locate.mjs";
 import { findCountry } from "../data.mjs";
@@ -70,6 +70,7 @@ export async function renderPoster(spec, { base = process.cwd(), embedFonts: emb
   const [east, north] = unproject([W * 1.03, H * 1.03]);
 
   // Validate download and title options in check mode too, before any I/O.
+  validateOverpass(spec.overpass);
   if (spec.source != null && !["auto", "vector", "overpass"].includes(spec.source)) throw new SpecError('source must be "auto", "vector" or "overpass".');
   if (spec.detail != null && !["low", "medium", "high"].includes(spec.detail)) throw new SpecError('detail must be "low", "medium" or "high".');
   const locale = titleLocale(spec.lang, countryCode ?? countryAt(center[0], center[1]));

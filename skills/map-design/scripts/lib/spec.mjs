@@ -14,7 +14,9 @@ export function readSpec(file) {
   try {
     spec = JSON.parse(readFileSync(file, "utf8"));
   } catch (e) {
-    throw new SpecError(`${file} is not valid JSON: ${e.message}`);
+    // JSON.parse can quote a sensitive part of the input in its diagnostic.
+    const location = e.message.match(/line \d+ column \d+/)?.[0];
+    throw new SpecError(`${file} is not valid JSON${location ? " at " + location : ""}.`);
   }
   return { spec, base: dirname(resolve(file)) };
 }
