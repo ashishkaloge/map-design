@@ -8,7 +8,7 @@
   "join": "fips",
   "value": "change",
   "scale": { "type": "threshold", "breaks": [-1, 0, 2, 4, 6], "palette": "brown-teal", "center": 0 },
-  "format": { "suffix": "%", "decimals": 0 },
+  "format": { "suffix": "%", "decimals": 2 },
   "labels": "names",
   "legend": { "title": "Population change, 2020–2024" },
   "source": "US Census Bureau, Vintage 2024 population estimates (NST-EST2024)",
