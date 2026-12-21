@@ -35,21 +35,30 @@ test("PNG export finds a Chromium that Playwright installed, headless shell firs
   }
 });
 
-test("PNG export never asks for a keychain or keyring password", { skip: process.platform === "win32" && "the stand-in browser is a shell script" }, () => {
+test("PNG export avoids keychain prompts and excludes map credentials", { skip: process.platform === "win32" && "the stand-in browser is a shell script" }, () => {
   const root = dir();
   const log = join(root, "args.txt");
   const fake = join(root, "browser.sh");
   // A stand-in browser that records its arguments and writes the screenshot it was asked for.
-  writeFileSync(fake, `#!/bin/sh\nprintf '%s\\n' "$@" > '${log}'\nfor a in "$@"; do case "$a" in --screenshot=*) : > "\${a#--screenshot=}";; esac; done\n`);
+  writeFileSync(fake, `#!/bin/sh
+if [ -n "$MAP_DESIGN_CARTO_KEY" ] || [ -n "$MAP_DESIGN_TILEJSON" ]; then exit 1; fi
+printf '%s\\n' "$@" > '${log}'
+for a in "$@"; do case "$a" in --screenshot=*) : > "\${a#--screenshot=}";; esac; done
+`);
   chmodSync(fake, 0o755);
-  const saved = process.env.MAP_DESIGN_BROWSER;
+  const names = ["MAP_DESIGN_BROWSER", "MAP_DESIGN_CARTO_KEY", "MAP_DESIGN_TILEJSON"];
+  const saved = new Map(names.map((name) => [name, process.env[name]]));
   process.env.MAP_DESIGN_BROWSER = fake;
+  process.env.MAP_DESIGN_CARTO_KEY = "fixture";
+  process.env.MAP_DESIGN_TILEJSON = "https://vector.invalid/metadata";
   try {
     const r = exportPng('<svg viewBox="0 0 10 10"></svg>', 10, 10, join(root, "map.png"));
     assert.equal(r.ok, true, r.reason);
   } finally {
-    if (saved == null) delete process.env.MAP_DESIGN_BROWSER;
-    else process.env.MAP_DESIGN_BROWSER = saved;
+    for (const [name, value] of saved) {
+      if (value == null) delete process.env[name];
+      else process.env[name] = value;
+    }
   }
   const args = readFileSync(log, "utf8").split("\n");
   assert.ok(args.includes("--use-mock-keychain"), "macOS would ask for the login keychain password");

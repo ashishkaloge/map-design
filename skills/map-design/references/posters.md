@@ -82,9 +82,10 @@ pin lands there or outside the frame.
    Re-rendering with the same cached tiles can work offline. The zoom decreases
    to fit the tile budget: smaller frames usually use zoom 14, which carries
    building footprints; wider frames use lower zooms and may omit finer detail.
-3. If the tile service is unreachable, one query goes to the public Overpass API
-   instead and the sea is rebuilt from OpenStreetMap coastline ways. `"source":
-   "overpass"` always uses Overpass; `"source": "vector"` never falls back.
+3. If the tile service is unreachable, the default fallback sends the map's
+   bounding box to Overpass. `"source": "vector"` disables this fallback.
+   `"source": "overpass"` uses Overpass directly. For a fully offline poster,
+   pass a saved Overpass JSON file with `--osm` or the `osm` field.
 4. Streets are drawn minor to major. Each class fades from the theme's road colour
    toward the background, and arteries get a thin background-coloured casing, so
    the main roads read first and side streets become texture.
@@ -116,8 +117,8 @@ of the country under `center`; `"lang": "tr"` overrides it.
   [terms](https://openfreemap.org/tos/) allow at most 3,000 tiles or 50 MB per
   download; tile counts and download sizes depend on latitude and local density.
   The renderer enforces the limits and asks for a smaller radius past them.
-- The public Overpass API, the fallback, is shared and free. One poster is one
-  query. Do not loop over many cities without pauses, and use the cache.
+- The public Overpass API is shared. Sparse street coverage can trigger a
+  second query for paths. Use the cache and avoid bulk requests.
 - Keep "© OpenMapTiles.org © OpenStreetMap contributors" on vector posters.
   The OpenMapTiles schema's design attribution and OpenStreetMap's Open Database
   License credit apply to the downloaded data; Overpass-only posters need the

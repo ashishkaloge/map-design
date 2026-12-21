@@ -1,11 +1,11 @@
 <h1 align="center">Map Design</h1>
 
-<p align="center"><b>Your coding agent cannot draw a coastline. With this skill it does not have to.</b></p>
+<p align="center"><b>Make a city map poster from OpenStreetMap or turn a CSV into a choropleth.</b></p>
 
 <p align="center">
-An agent skill that turns "poster of Lisbon in azulejo blue" or "map this CSV by state"<br>
-into a real, accurate map: one self-contained HTML page, an SVG and a print-ready PNG.<br>
-Real borders, coastlines and coordinates. No API keys. No runtime dependencies.
+Map Design is a cartography skill for Claude Code, Codex and other coding agents.<br>
+Export a self-contained HTML map, an SVG for editing or a PNG for print.<br>
+The Node.js renderer also runs without an agent.
 </p>
 
 <p align="center">
@@ -36,10 +36,27 @@ Real borders, coastlines and coordinates. No API keys. No runtime dependencies.
 
 ## Ask for a map
 
-Once installed, ask your agent the way you would ask a designer:
+[Install the skill](#install), then describe the map and the data you have. If you prefer
+the command line, [run the same examples with Node.js](#use-it-without-an-agent).
 
-- *"Make a poster of Lisbon in azulejo blue."*
-- *"Map population change by US state from this Census CSV."*
+### How do I make a city map poster without an API key?
+
+Ask for a place, a radius and a style. For example, *"Make a minimalist
+street map of Lisbon, Portugal, in azulejo blue. Show 4 km around the
+centre and export an SVG."* The [Lisbon example](examples/lisbon/spec.json)
+uses OpenStreetMap data. It needs an internet connection for the first
+download and sends the requested area to a tile provider.
+
+### How do I turn a CSV into a map?
+
+For a map where each state is shaded by a value, ask for a **choropleth**.
+The [US Census example](examples/us-population-change/spec.json) joins
+[the CSV](examples/us-population-change/states.csv) to bundled state
+boundaries by `fips` and colours each state by `change`. Keep the leading
+zero in codes like `01`. This example renders offline.
+
+### Other requests
+
 - *"Where is Bhutan? Show it with a small globe."*
 - *"Plot my trip: London, Dubai, Singapore, Sydney, Auckland, LA, New York, back to London."*
 - *"Bubble map of our stores by revenue. The data is in stores.csv."*
@@ -175,17 +192,27 @@ you still get HTML and SVG, and the HTML page has a PNG button. City posters
 and the `streets` basemap need an
 internet connection to fetch OpenStreetMap data as vector tiles. Optional raster
 basemaps also download tiles; provider terms and caching differ. See
-[basemaps](skills/map-design/references/basemaps.md).
+[basemaps](skills/map-design/references/basemaps.md). For optional CARTO
+presets, set `MAP_DESIGN_CARTO_KEY` privately in the renderer's environment.
+Keep keys out of chat, spec files and custom URLs.
+
+**Updating an existing map?** Replace a keyed CARTO URL with its preset,
+for example `"basemap": "carto-dark"`. Custom raster and Overpass URLs
+must be free of login details, query strings and fragments. A custom
+TileJSON source must serve tiles from the same origin.
 
 ### Use it without an agent
 
 The CLI is the same one the agent runs. Run these from the repository folder
 (after `git clone https://github.com/ashishkaloge/map-design.git && cd map-design`),
 or use the full path to `map.mjs` from anywhere. `render` writes its files next
-to the spec; `poster` writes them to the folder you run it in.
+to the spec and `poster` writes to the current folder. Use `--out` to change
+the output path. The first example works offline and needs no browser.
+The poster examples fetch street data for the named area.
 
 ```bash
-node skills/map-design/scripts/map.mjs render examples/world-density/spec.json
+node skills/map-design/scripts/map.mjs render examples/us-population-change/spec.json --out out/us-change --no-png
+node skills/map-design/scripts/map.mjs render examples/lisbon/spec.json --out out/lisbon
 node skills/map-design/scripts/map.mjs poster --place "Kyoto" --country JPN --theme sumi --radius 3
 node skills/map-design/scripts/map.mjs poster --lat 19.0990 --lon 72.8265 --title "Juhu" --theme neon --radius 3 --pin "Juhu Beach"
 node skills/map-design/scripts/map.mjs find "Springfield"
@@ -272,8 +299,7 @@ requested basemap tiles require network access; generated files are self-contain
   position. See [cartography.md](skills/map-design/references/cartography.md#borders-and-names).
 - **Small places** outside the gazetteer need `lon`/`lat`.
 - **Posters** depend on OpenFreeMap's free tile service, which has no uptime
-  guarantee, with the public Overpass API as the fallback. Every download is
-  cached. Building footprints come from the tiles, and some sources merge
+  guarantee, with the public Overpass API as the fallback. The renderer reuses cached tiles when available. Building footprints come from the tiles, and some sources merge
   neighbouring buildings.
 - **Labels** are placed greedily. On dense maps some are left out; the report
   lists them.

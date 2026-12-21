@@ -30,10 +30,11 @@ test("check exits 2 when rows do not match", () => {
 
 test("spec errors print one line, no stack", () => {
   const dir = mkdtempSync(join(tmpdir(), "map-design-test-"));
-  writeFileSync(join(dir, "bad.json"), "{ not json");
+  writeFileSync(join(dir, "bad.json"), "{ invalid-fixture");
   const r = run("render", join(dir, "bad.json"));
   assert.equal(r.status, 1);
   assert.match(r.stderr, /^map-design: .*not valid JSON/);
+  assert.doesNotMatch(r.stderr, /invalid-fixture/);
 });
 
 test("a custom size without a positive width and height is a spec error", () => {

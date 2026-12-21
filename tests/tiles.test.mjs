@@ -9,7 +9,7 @@ import os from "node:os";
 import { createHash } from "node:crypto";
 
 import { render } from "../skills/map-design/scripts/lib/render.mjs";
-import { checkSvg } from "../skills/map-design/scripts/lib/html.mjs";
+import { checkSvg, toHtml } from "../skills/map-design/scripts/lib/html.mjs";
 import http from "node:http";
 import {
   resolveBasemap,
@@ -30,6 +30,16 @@ const opts = { base: here, embedFonts: false };
 const PIXEL =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==";
 const stubFetch = async () => ({ data: PIXEL, cached: true });
+
+function cartoEnv(t, value = "carto-fixture&test=1") {
+  const saved = process.env.MAP_DESIGN_CARTO_KEY;
+  if (value === null) delete process.env.MAP_DESIGN_CARTO_KEY;
+  else process.env.MAP_DESIGN_CARTO_KEY = value;
+  t.after(() => {
+    if (saved === undefined) delete process.env.MAP_DESIGN_CARTO_KEY;
+    else process.env.MAP_DESIGN_CARTO_KEY = saved;
+  });
+}
 
 test("a coordinate falls inside the tile that lonLatToTile returns", () => {
   for (const [lon, lat] of [[12.5683, 55.6761], [-9.14, 38.72], [0, 0], [139.7, 35.68]]) {
@@ -69,15 +79,15 @@ test("chooseZoom respects the tile budget", () => {
   assert.ok(tight.zoom > loose.zoom, "a bigger budget must buy more zoom");
 });
 
-test("basemap presets and overrides resolve", () => {
+test("basemap presets and overrides resolve", (t) => {
+  cartoEnv(t);
   assert.equal(resolveBasemap(undefined), null);
   assert.equal(resolveBasemap(true).url, PRESETS.osm.url);
-  const darkUrl = `${PRESETS["carto-dark"].url}?key=fixture`;
-  const dark = resolveBasemap({ preset: "carto-dark", url: darkUrl, maxTiles: 9, filter: "brightness(0.5)" });
-  assert.equal(dark.url, darkUrl);
+  const dark = resolveBasemap({ preset: "carto-dark", maxTiles: 9, filter: "brightness(0.5)" });
+  assert.equal(dark.url, PRESETS["carto-dark"].url);
   assert.equal(dark.requiresKey, true, "a keyed preset must declare it");
   assert.equal(resolveBasemap("osm").requiresKey, false, "osm is keyless");
-  assert.equal(resolveBasemap({ preset: "carto-dark", url: "https://x/{z}/{x}/{y}.png" }).requiresKey, false);
+  assert.throws(() => resolveBasemap({ preset: "carto-dark", url: "https://x/{z}/{x}/{y}.png" }), /without a custom URL/);
   assert.equal(dark.maxTiles, 9);
   assert.equal(dark.filter, "brightness(0.5)");
   assert.match(dark.attribution, /CARTO/);
@@ -206,7 +216,8 @@ test("rendered tiles are all the same size and tile the frame", async () => {
 
 // --- Regression: validation, budget enforcement and fetch bounds (review on PR #1) ---
 
-test("documented aliases resolve to real styles", () => {
+test("documented aliases resolve to real styles", (t) => {
+  cartoEnv(t);
   const light = resolveBasemap("light");
   assert.equal(light.url, PRESETS.osm.url, "light is the standard OSM style");
   assert.equal(light.requiresKey, false);
@@ -214,9 +225,8 @@ test("documented aliases resolve to real styles", () => {
   assert.equal(dark.url, PRESETS.osm.url, "dark is the keyless inverted-OSM recipe");
   assert.equal(dark.filter, DARK_FILTER);
   assert.equal(dark.requiresKey, false);
-  const voyagerUrl = `${PRESETS["carto-voyager"].url}?key=fixture`;
-  const voyager = resolveBasemap({ preset: "voyager", url: voyagerUrl });
-  assert.equal(voyager.url, voyagerUrl);
+  const voyager = resolveBasemap("voyager");
+  assert.equal(voyager.url, PRESETS["carto-voyager"].url);
   assert.equal(voyager.requiresKey, true, "voyager keeps the CARTO key requirement");
 });
 
@@ -382,15 +392,11 @@ test("provider cache policy disables CARTO disk caching and refreshes old tiles"
     else process.env.MAP_DESIGN_TILE_CACHE = oldCache;
     await fs.rm(dir, { recursive: true, force: true });
   });
-  const carto = "https://basemaps.cartocdn.com/light_all/0/0/0.png?key=fixture";
-  assert.equal(resolveBasemap({ preset: "carto-light", url: `${PRESETS["carto-light"].url}?key=fixture`, cache: true }).cache, false);
-  assert.equal(resolveBasemap({ url: "https://basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png?key=fixture" }).cache, false);
-  assert.equal(resolveBasemap({ url: "https://BASEMAPS.CARTOCDN.COM./light_all/{z}/{x}/{y}.png?key=fixture" }).cache, false);
-  for (const host of ["a", "b", "c", "d"]) {
-    assert.equal(resolveBasemap({ url: `https://${host}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png?key=fixture` }).cache, false);
-  }
-  await defaultFetchTile(carto);
-  await defaultFetchTile(carto);
+  cartoEnv(t);
+  const carto = "https://basemaps.cartocdn.com/light_all/0/0/0.png";
+  assert.equal(resolveBasemap({ preset: "carto-light", cache: true }).cache, false);
+  await defaultFetchTile(carto, { requiresKey: true, cache: true });
+  await defaultFetchTile(carto, { requiresKey: true, cache: true });
   assert.equal(calls, 2);
   assert.deepEqual(await fs.readdir(dir), [], "CARTO must not write a disk cache");
 
@@ -408,31 +414,67 @@ test("provider cache policy disables CARTO disk caching and refreshes old tiles"
   assert.throws(() => resolveBasemap({ preset: "osm", cache: false }), /requires caching/);
 });
 
-test("CARTO endpoints require a nonempty key before checks, rendering or direct fetching", async (t) => {
-  const originalFetch = globalThis.fetch;
-  t.after(() => { globalThis.fetch = originalFetch; });
-  let calls = 0;
-  globalThis.fetch = async () => { calls++; throw new Error("network must not run"); };
-  for (const preset of ["carto-light", "carto-dark", "carto-voyager", "voyager"]) {
-    assert.throws(() => resolveBasemap(preset), /CARTO.*nonempty key/);
-  }
-  for (const host of ["a", "b", "c", "d"]) {
-    assert.throws(() => resolveBasemap({ url: `https://${host}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png` }), /CARTO.*nonempty key/);
-  }
-  for (const suffix of ["", "?key=", "?key=%20", "?api_key=fixture", "?key=fixture&key=second"]) {
-    const url = `https://BASEMAPS.CARTOCDN.COM./light_all/{z}/{x}/{y}.png${suffix}`;
-    assert.throws(() => resolveBasemap({ url }), /CARTO.*nonempty key/);
-    const result = await defaultFetchTile(url);
-    assert.match(result.error, /CARTO.*nonempty key/);
-    assert.ok(!result.error.includes("fixture"));
-  }
+test("CARTO needs a local environment key even in offline check mode", async (t) => {
+  cartoEnv(t, null);
+  const fetch = t.mock.method(globalThis, "fetch", async () => { throw new Error("network must not run"); });
   const spec = { kind: "points", data: [{ lon: 0, lat: 0 }], basemap: "carto-dark" };
-  for (const check of [true, false]) {
-    await assert.rejects(render(spec, { ...opts, check }), /CARTO.*nonempty key/);
+  for (const preset of ["carto-light", "carto-dark", "carto-voyager", "voyager"]) {
+    assert.throws(() => resolveBasemap(preset), /MAP_DESIGN_CARTO_KEY/);
   }
-  assert.equal(calls, 0);
-  assert.doesNotThrow(() => resolveBasemap({ url: "https://example.test/{z}/{x}/{y}.png" }));
-  assert.doesNotThrow(() => resolveBasemap({ url: "https://basemaps.cartocdn.com.example.test/{z}/{x}/{y}.png" }));
+  process.env.MAP_DESIGN_CARTO_KEY = "  ";
+  for (const check of [true, false]) {
+    await assert.rejects(render(spec, { ...opts, check }), /MAP_DESIGN_CARTO_KEY/);
+  }
+  const result = await defaultFetchTile("https://basemaps.cartocdn.com/light_all/0/0/0.png", { requiresKey: true });
+  assert.match(result.error, /MAP_DESIGN_CARTO_KEY/);
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test("CARTO keys reach only the built-in HTTPS request and never the spec, exports or reports", async (t) => {
+  cartoEnv(t);
+  const fetch = t.mock.method(globalThis, "fetch", async () =>
+    new Response(Buffer.from(PIXEL, "base64"), { headers: { "content-type": "image/png" } }));
+  const spec = { kind: "points", data: [{ lon: 0, lat: 0 }], basemap: { preset: "voyager", maxTiles: 1 } };
+  const check = await render(spec, { ...opts, check: true });
+  assert.equal(fetch.mock.callCount(), 0);
+  const result = await render(spec, opts);
+  assert.equal(fetch.mock.callCount(), 1);
+  const [target, options] = fetch.mock.calls[0].arguments;
+  const url = new URL(target);
+  assert.equal(url.origin, "https://basemaps.cartocdn.com");
+  assert.match(url.pathname, /^\/rastertiles\/voyager\//);
+  assert.deepEqual([...url.searchParams], [["key", "carto-fixture&test=1"]]);
+  assert.equal(options.redirect, "error");
+  assert.match(result.svg, /basemap-raster/);
+  const html = toHtml(result);
+  assert.doesNotMatch(JSON.stringify({ check, result, spec, html }), /carto-fixture/);
+  const custom = "https://basemaps.cartocdn.com.example.test/0/0/0.png";
+  await defaultFetchTile(custom, { cache: false });
+  assert.equal(fetch.mock.calls[1].arguments[0], custom);
+});
+
+test("spec URLs cannot contain credentials or override the CARTO destination", async (t) => {
+  cartoEnv(t);
+  const fetch = t.mock.method(globalThis, "fetch", async () => { throw new Error("network must not run"); });
+  for (const host of ["BASEMAPS.CARTOCDN.COM.", "a", "b", "c", "d"]) {
+    const root = host.length === 1 ? host + ".basemaps.cartocdn.com" : host;
+    assert.throws(() => resolveBasemap({ url: `https://${root}/light_all/{z}/{x}/{y}.png` }), /built-in CARTO/);
+  }
+  for (const url of [
+    "https://example.test/{z}/{x}/{y}.png?token=inline-fixture",
+    "https://example.test/{z}/{x}/{y}.png#inline-fixture",
+    "https://basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png?key=inline-fixture",
+    "https://inline-fixture@example.test/{z}/{x}/{y}.png",
+  ]) {
+    assert.throws(() => resolveBasemap({ url }), (e) => /credentials/.test(e.message) && !/inline-fixture/.test(e.message));
+    assert.match((await defaultFetchTile(url)).error, /credentials/);
+  }
+  assert.throws(() => resolveBasemap({ preset: "carto-light", apiKey: "inline-fixture" }), /credentials/);
+  for (const origin of ["https://other.test", "http://basemaps.cartocdn.com", "https://basemaps.cartocdn.com:8080"]) {
+    const result = await defaultFetchTile(origin + "/light_all/0/0/0.png", { requiresKey: true });
+    assert.match(result.error, /built-in CARTO/);
+  }
+  assert.equal(fetch.mock.callCount(), 0);
 });
 
 test("non-PNG HTTP success and corrupt cache entries cannot replace the vector basemap", async (t) => {
@@ -488,19 +530,13 @@ test("provider attribution remains visible and linked in exported SVG", async ()
 });
 
 test("tile errors do not disclose keyed request URLs and redirects are rejected", async (t) => {
-  const originalFetch = globalThis.fetch;
-  t.after(() => { globalThis.fetch = originalFetch; });
-  const url = "https://example.test/0/0/0.png?key=private-fixture";
-  globalThis.fetch = async (requested, options) => {
-    assert.equal(options.redirect, "error");
-    throw new Error(`could not fetch ${requested}`);
-  };
-  const result = await defaultFetchTile(url, { cache: false });
+  cartoEnv(t);
+  const fetch = t.mock.method(globalThis, "fetch", async (requested) => { throw new Error(`could not fetch ${requested}`); });
+  const url = "https://basemaps.cartocdn.com/light_all/0/0/0.png";
+  const result = await defaultFetchTile(url, { requiresKey: true });
   assert.equal(result.error, "tile request failed");
-  assert.throws(
-    () => resolveBasemap({ url: "https://example.test/0/0/0.png?key=private-fixture" }),
-    (error) => !error.message.includes("private-fixture") && /placeholder/.test(error.message),
-  );
+  assert.ok(fetch.mock.callCount() > 0);
+  for (const call of fetch.mock.calls) assert.equal(call.arguments[1].redirect, "error");
 });
 
 test("zoom and tile budgets are bounded integers", () => {

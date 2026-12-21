@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { SpecError } from "./errors.mjs";
+import { parseEndpoint } from "./endpoints.mjs";
 
 const ENDPOINTS = ["https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter"];
 const USER_AGENT = "map-design/0.1 (+https://github.com/ashishkaloge/map-design)";
@@ -43,14 +44,26 @@ export function overpassQuery([s, w, n, e], detail = "medium") {
 out geom qt;`;
 }
 
+export function validateOverpass(endpoint) {
+  if (endpoint != null && !parseEndpoint(endpoint)) {
+    throw new SpecError("overpass must be an HTTP(S) endpoint without credentials, a query string or a fragment.");
+  }
+}
+
 /** Fetch (or reuse cached) Overpass JSON for a bbox. */
 export async function fetchOsm(bbox, { detail = "medium", endpoint, log = () => {} } = {}) {
+  validateOverpass(endpoint);
   const query = overpassQuery(bbox, detail);
-  const key = createHash("sha1").update(query).digest("hex").slice(0, 16);
+  const key = createHash("sha1").update(endpoint ? endpoint + "\n" + query : query).digest("hex").slice(0, 16);
   const file = join(cacheDir(), `${key}.json`);
   if (existsSync(file)) {
     log(`Using cached OpenStreetMap data (${file}).`);
-    return JSON.parse(readFileSync(file, "utf8"));
+    try {
+      const cached = JSON.parse(readFileSync(file, "utf8"));
+      if (Array.isArray(cached?.elements)) return cached;
+    } catch {
+      // Ignore an unreadable cache entry without printing its contents.
+    }
   }
   const endpoints = endpoint ? [endpoint] : ENDPOINTS;
   const waits = [5, 15, 30, 60];
@@ -61,29 +74,38 @@ export async function fetchOsm(bbox, { detail = "medium", endpoint, log = () => 
         log(`Downloading OpenStreetMap data from ${new URL(url).host}…`);
         const res = await fetch(url, {
           method: "POST",
+          redirect: "error",
           headers: { "content-type": "application/x-www-form-urlencoded", "user-agent": USER_AGENT, accept: "application/json" },
           body: `data=${encodeURIComponent(query)}`,
           signal: AbortSignal.timeout(240000),
         });
         if ([429, 502, 503, 504].includes(res.status) && attempt < waits.length) {
           // The public server is at capacity; it asks clients to back off.
-          lastError = new Error(`Overpass is busy (HTTP ${res.status})`);
+          await res.body?.cancel().catch(() => {});
           log(`Overpass is busy (HTTP ${res.status}); retrying in ${waits[attempt]} s.`);
           await new Promise((r) => setTimeout(r, waits[attempt] * 1000));
           continue;
         }
-        if (!res.ok) throw new Error(`Overpass returned HTTP ${res.status}`);
+        if (!res.ok) {
+          await res.body?.cancel().catch(() => {});
+          lastError = `Overpass returned HTTP ${res.status}`;
+          break;
+        }
         const json = await res.json();
-        if (json.remark && /runtime error|timed out|out of memory/i.test(json.remark)) throw new Error(`Overpass: ${json.remark}`);
+        if (!Array.isArray(json?.elements) || json.remark) {
+          lastError = "Overpass returned incomplete data";
+          break;
+        }
         writeFileSync(file, JSON.stringify(json));
         return json;
       } catch (e) {
-        lastError = e;
+        // Fetch and parse errors may quote untrusted URLs or response text.
+        lastError = e?.name === "TimeoutError" ? "Overpass timed out" : "Overpass request failed";
         break;
       }
     }
   }
-  throw new SpecError(`Could not download OpenStreetMap data (${lastError?.message}). The public Overpass API may be busy: wait a few minutes and retry, use a smaller radiusKm or "detail": "low", or set "overpass" to another endpoint.`);
+  throw new SpecError(`Could not download OpenStreetMap data (${lastError}). Retry later, use a smaller radiusKm or set "detail" to "low".`);
 }
 
 // ---------------------------------------------------------------------------
